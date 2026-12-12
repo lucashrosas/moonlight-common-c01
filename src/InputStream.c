@@ -51,6 +51,7 @@ typedef struct _PACKET_HOLDER {
     LINKED_BLOCKING_QUEUE_ENTRY entry;
     uint32_t enetPacketFlags;
     uint8_t channelId;
+    uint64_t ss01QueuedUs; // Sunshine01: when the packet was created
 
     // The union must be the last member since we abuse the NV_UNICODE_PACKET
     // text field to store variable length data which gets split before being
@@ -201,7 +202,19 @@ static void freePacketHolder(PPACKET_HOLDER holder) {
     }
 }
 
+static PPACKET_HOLDER allocatePacketHolderInternal(int extraLength);
+
 static PPACKET_HOLDER allocatePacketHolder(int extraLength) {
+    PPACKET_HOLDER holder = allocatePacketHolderInternal(extraLength);
+
+    // Sunshine01: remember when the input was queued, to measure the time it waits to be sent
+    if (holder != NULL) {
+        holder->ss01QueuedUs = LiSs01IsTimelineEnabled() ? PltGetMicroseconds() : 0;
+    }
+    return holder;
+}
+
+static PPACKET_HOLDER allocatePacketHolderInternal(int extraLength) {
     PPACKET_HOLDER holder;
     int err;
 
@@ -234,6 +247,11 @@ static PPACKET_HOLDER allocatePacketHolder(int extraLength) {
 
 static bool sendInputPacket(PPACKET_HOLDER holder, bool moreData) {
     SOCK_RET err;
+
+    // Sunshine01: log the plaintext packet so the host can match it by hash
+    if (LiSs01IsTimelineEnabled()) {
+        Ss01RecordInputSent(&holder->packet, PACKET_SIZE(holder), holder->ss01QueuedUs);
+    }
 
     // On GFE 3.22, the entire control stream is encrypted (and support for separate RI encrypted)
     // has been removed. We send the plaintext packet through and the control stream code will do

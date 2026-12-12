@@ -147,6 +147,14 @@ void destroyAudioStream(void);
 int startAudioStream(void* audioContext, int arFlags);
 void stopAudioStream(void);
 
+// Sunshine01 lab extension (Ss01Timeline.c): latency timeline and clock sync
+#define SS01_TIME_SYNC_TYPE 0x5510
+void Ss01InitializeTimeline(void);
+void Ss01DestroyTimeline(void);
+void Ss01RecordInputSent(const void* packet, int length, uint64_t queuedUs);
+int Ss01BuildTimeSyncRequest(unsigned char* payload, int length);
+void Ss01HandleTimeSyncReply(const unsigned char* payload, int length, uint64_t receiveUs);
+
 int initializeInputStream(void);
 void destroyInputStream(void);
 int startInputStream(void);

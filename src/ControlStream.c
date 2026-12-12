@@ -305,6 +305,7 @@ int initializeControlStream(void) {
     LbqInitializeLinkedBlockingQueue(&frameFecStatusQueue, 8); // Limits number of frame status reports per periodic ping interval
     LbqInitializeLinkedBlockingQueue(&asyncCallbackQueue, 30);
     PltCreateMutex(&enetMutex);
+    Ss01InitializeTimeline();
 
     encryptedControlStream = APP_VERSION_AT_LEAST(7, 1, 431);
 
@@ -373,6 +374,7 @@ static void freeBasicLbqList(PLINKED_BLOCKING_QUEUE_ENTRY entry) {
 // Cleans up control stream
 void destroyControlStream(void) {
     LC_ASSERT(stopping);
+    Ss01DestroyTimeline();
     PltDestroyCryptoContext(encryptionCtx);
     PltDestroyCryptoContext(decryptionCtx);
     PltCloseEvent(&idrFrameRequiredEvent);
@@ -1206,6 +1208,7 @@ static void controlReceiveThreadFunc(void* context) {
         if (event.type == ENET_EVENT_TYPE_RECEIVE) {
             PNVCTL_ENET_PACKET_HEADER_V1 ctlHdr;
             int packetLength;
+            uint64_t receiveTimeUs = PltGetMicroseconds(); // Sunshine01: clock-sync t4
 
             if (event.packet->dataLength < sizeof(*ctlHdr)) {
                 Limelog("Discarding runt control packet: %d < %d\n", event.packet->dataLength, (int)sizeof(*ctlHdr));
@@ -1292,8 +1295,12 @@ static void controlReceiveThreadFunc(void* context) {
                 hdrEnabled = (enableByte != 0);
             }
 
+            // Sunshine01: clock-sync reply from the host
+            if (ctlHdr->type == SS01_TIME_SYNC_TYPE) {
+                Ss01HandleTimeSyncReply((const unsigned char*)(ctlHdr + 1), packetLength - (int)sizeof(*ctlHdr), receiveTimeUs);
+            }
             // Process client callbacks in a separate thread
-            if (needsAsyncCallback(ctlHdr->type)) {
+            else if (needsAsyncCallback(ctlHdr->type)) {
                 queueAsyncCallback(ctlHdr, packetLength);
             }
             else if (ctlHdr->type == packetTypes[IDX_TERMINATION]) {
@@ -1699,6 +1706,20 @@ int sendInputPacketOnControlStream(unsigned char* data, int length, uint8_t chan
     }
 
     return 0;
+}
+
+// Sunshine01: sends one clock-sync request (control type 0x5510) to the host
+bool LiSs01SendTimeSync(void) {
+    unsigned char payload[16];
+    int length;
+
+    if (!LiSs01IsTimelineEnabled() || stopping || AppVersionQuad[0] < 5 || !IS_SUNSHINE() || peer == NULL) {
+        return false;
+    }
+
+    length = Ss01BuildTimeSyncRequest(payload, sizeof(payload));
+    return sendMessageAndForget(SS01_TIME_SYNC_TYPE, (short)length, payload,
+                                CTRL_CHANNEL_GENERIC, ENET_PACKET_FLAG_RELIABLE, false);
 }
 
 // Called by the input stream to flush queued packets before a batching wait

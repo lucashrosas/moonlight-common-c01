@@ -1013,6 +1013,20 @@ void LiRequestIdrFrame(void);
 #define LI_FF_CONTROLLER_TOUCH_EVENTS 0x02 // LiSendControllerTouchEvent() supported
 uint32_t LiGetHostFeatureFlags(void);
 
+// Sunshine01 lab extension: latency timeline.
+// Turn it on before LiStartConnection() to record input packets as they are sent and the
+// replies to LiSs01SendTimeSync(). It only works with a Sunshine01 host; other hosts ignore
+// the clock-sync message.
+void LiSs01SetTimelineEnabled(bool enabled);
+bool LiSs01IsTimelineEnabled(void);
+
+// Sends one clock-sync request to the host. Returns false if the stream isn't ready.
+bool LiSs01SendTimeSync(void);
+
+// Copies waiting timeline events into buffer as JSON lines (one event per line) and
+// returns the number of bytes written. Call it regularly from a background thread.
+int LiSs01PollTimelineEvents(char* buffer, int bufferSize);
+
 #ifdef __cplusplus
 }
 #endif
