@@ -1027,6 +1027,18 @@ bool LiSs01SendTimeSync(void);
 // returns the number of bytes written. Call it regularly from a background thread.
 int LiSs01PollTimelineEvents(char* buffer, int bufferSize);
 
+// Sunshine01 display pacing: sends one screen report (control type 0x5511) so a Sunshine01 host
+// can capture in step with this screen. displayPeriodNs is the measured refresh period,
+// tickPeriodNs the period the host should capture at (display period / frames per refresh),
+// leadMedianUs the median time from decode end to the next refresh (within one tick) and
+// leadSpreadUs its 90th minus 10th percentile, over `samples` frames. framesDecoded and
+// framesRendered count frames since the previous report. Works whether or not the timeline is on;
+// when it is on, each report is also logged as a display_pacing event. Other hosts ignore it.
+// Returns false if the stream isn't ready or the host isn't Sunshine.
+bool LiSs01SendDisplayPacing(uint32_t displayPeriodNs, uint32_t tickPeriodNs,
+                             int32_t leadMedianUs, int32_t leadSpreadUs,
+                             uint16_t samples, uint16_t framesDecoded, uint16_t framesRendered);
+
 #ifdef __cplusplus
 }
 #endif

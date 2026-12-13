@@ -154,6 +154,17 @@ void Ss01DestroyTimeline(void);
 void Ss01RecordInputSent(const void* packet, int length, uint64_t queuedUs);
 int Ss01BuildTimeSyncRequest(unsigned char* payload, int length);
 void Ss01HandleTimeSyncReply(const unsigned char* payload, int length, uint64_t receiveUs);
+#define SS01_DISPLAY_PACING_TYPE 0x5511
+#define SS01_DISPLAY_PACING_MAGIC 0x50313053 // "S01P" little endian
+#define SS01_DISPLAY_PACING_VERSION 1
+#define SS01_DISPLAY_PACING_SIZE 36
+int Ss01BuildDisplayPacingReport(unsigned char* payload, int length, uint32_t* seqOut,
+                                 uint32_t displayPeriodNs, uint32_t tickPeriodNs,
+                                 int32_t leadMedianUs, int32_t leadSpreadUs,
+                                 uint16_t samples, uint16_t framesDecoded, uint16_t framesRendered);
+void Ss01RecordDisplayPacing(uint32_t seq, uint32_t displayPeriodNs, uint32_t tickPeriodNs,
+                             int32_t leadMedianUs, int32_t leadSpreadUs,
+                             uint16_t samples, uint16_t framesDecoded, uint16_t framesRendered, bool sent);
 
 int initializeInputStream(void);
 void destroyInputStream(void);

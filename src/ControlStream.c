@@ -1722,6 +1722,31 @@ bool LiSs01SendTimeSync(void) {
                                 CTRL_CHANNEL_GENERIC, ENET_PACKET_FLAG_RELIABLE, false);
 }
 
+// Sunshine01: sends one display pacing report (control type 0x5511) to the host
+bool LiSs01SendDisplayPacing(uint32_t displayPeriodNs, uint32_t tickPeriodNs,
+                             int32_t leadMedianUs, int32_t leadSpreadUs,
+                             uint16_t samples, uint16_t framesDecoded, uint16_t framesRendered) {
+    unsigned char payload[SS01_DISPLAY_PACING_SIZE];
+    uint32_t seq = 0;
+    int length;
+    bool sent;
+
+    if (stopping || AppVersionQuad[0] < 5 || !IS_SUNSHINE() || peer == NULL) {
+        return false;
+    }
+
+    length = Ss01BuildDisplayPacingReport(payload, sizeof(payload), &seq, displayPeriodNs, tickPeriodNs,
+                                          leadMedianUs, leadSpreadUs, samples, framesDecoded, framesRendered);
+    if (length <= 0) {
+        return false;
+    }
+    sent = sendMessageAndForget(SS01_DISPLAY_PACING_TYPE, (short)length, payload,
+                                CTRL_CHANNEL_GENERIC, ENET_PACKET_FLAG_RELIABLE, false);
+    Ss01RecordDisplayPacing(seq, displayPeriodNs, tickPeriodNs, leadMedianUs, leadSpreadUs,
+                            samples, framesDecoded, framesRendered, sent);
+    return sent;
+}
+
 // Called by the input stream to flush queued packets before a batching wait
 void flushInputOnControlStream(void) {
     if (AppVersionQuad[0] >= 5) {

@@ -5,6 +5,8 @@
 //                 its plaintext bytes so the host log can match the same packet
 //   - time_sync:  clock-sync replies from a Sunshine01 host (control type 0x5510), with the
 //                 four timestamps needed to align the client and host clocks
+//   - display_pacing: screen reports sent to a Sunshine01 host (control type 0x5511), see
+//                 LiSs01SendDisplayPacing()
 // Nothing is recorded unless the app turns the timeline on with LiSs01SetTimelineEnabled().
 
 #include "Limelight-internal.h"
@@ -15,6 +17,7 @@
 typedef enum {
     SS01_EVENT_INPUT_SENT,
     SS01_EVENT_TIME_SYNC,
+    SS01_EVENT_DISPLAY_PACING,
 } SS01_EVENT_TYPE;
 
 typedef struct {
@@ -35,6 +38,17 @@ typedef struct {
             uint64_t t4;
             char hostSessionId[17];
         } sync;
+        struct {
+            uint32_t seq;
+            uint32_t displayPeriodNs;
+            uint32_t tickPeriodNs;
+            int32_t leadMedianUs;
+            int32_t leadSpreadUs;
+            uint16_t samples;
+            uint16_t framesDecoded;
+            uint16_t framesRendered;
+            bool sent;
+        } pacing;
     } u;
 } SS01_EVENT;
 
@@ -46,6 +60,7 @@ static unsigned int ss01Head;   // next write
 static unsigned int ss01Count;  // events waiting
 static uint64_t ss01Dropped;
 static uint32_t ss01NextSeq;
+static uint32_t ss01NextPacingSeq;
 
 void LiSs01SetTimelineEnabled(bool enabled) {
     ss01Enabled = enabled;
@@ -65,6 +80,7 @@ void Ss01InitializeTimeline(void) {
         ss01Count = 0;
         ss01Dropped = 0;
         ss01NextSeq = 1;
+        ss01NextPacingSeq = 1;
         PltUnlockMutex(&ss01Mutex);
     }
 }
@@ -184,6 +200,76 @@ void Ss01HandleTimeSyncReply(const unsigned char* payload, int length, uint64_t 
     pushEvent(&event);
 }
 
+static void writeLe16(unsigned char* p, uint16_t v) {
+    p[0] = (unsigned char)v;
+    p[1] = (unsigned char)(v >> 8);
+}
+
+static void writeLe32(unsigned char* p, uint32_t v) {
+    for (int i = 0; i < 4; i++) {
+        p[i] = (unsigned char)(v >> (8 * i));
+    }
+}
+
+int Ss01BuildDisplayPacingReport(unsigned char* payload, int length, uint32_t* seqOut,
+                                 uint32_t displayPeriodNs, uint32_t tickPeriodNs,
+                                 int32_t leadMedianUs, int32_t leadSpreadUs,
+                                 uint16_t samples, uint16_t framesDecoded, uint16_t framesRendered) {
+    uint32_t seq;
+
+    if (length < SS01_DISPLAY_PACING_SIZE) {
+        return 0;
+    }
+
+    if (ss01MutexReady) {
+        PltLockMutex(&ss01Mutex);
+    }
+    seq = ss01NextPacingSeq++;
+    if (ss01MutexReady) {
+        PltUnlockMutex(&ss01Mutex);
+    }
+
+    memset(payload, 0, SS01_DISPLAY_PACING_SIZE);
+    writeLe32(payload + 0, SS01_DISPLAY_PACING_MAGIC);
+    writeLe16(payload + 4, SS01_DISPLAY_PACING_VERSION);
+    writeLe16(payload + 6, 0x0001); // on-screen timestamps available
+    writeLe32(payload + 8, seq);
+    writeLe32(payload + 12, displayPeriodNs);
+    writeLe32(payload + 16, tickPeriodNs);
+    writeLe32(payload + 20, (uint32_t)leadMedianUs);
+    writeLe32(payload + 24, (uint32_t)leadSpreadUs);
+    writeLe16(payload + 28, samples);
+    writeLe16(payload + 30, framesDecoded);
+    writeLe16(payload + 32, framesRendered);
+    // payload[34..35] reserved, zero
+    *seqOut = seq;
+    return SS01_DISPLAY_PACING_SIZE;
+}
+
+void Ss01RecordDisplayPacing(uint32_t seq, uint32_t displayPeriodNs, uint32_t tickPeriodNs,
+                             int32_t leadMedianUs, int32_t leadSpreadUs,
+                             uint16_t samples, uint16_t framesDecoded, uint16_t framesRendered, bool sent) {
+    SS01_EVENT event;
+
+    if (!ss01Enabled) {
+        return;
+    }
+
+    memset(&event, 0, sizeof(event));
+    event.type = SS01_EVENT_DISPLAY_PACING;
+    event.timeUs = PltGetMicroseconds();
+    event.u.pacing.seq = seq;
+    event.u.pacing.displayPeriodNs = displayPeriodNs;
+    event.u.pacing.tickPeriodNs = tickPeriodNs;
+    event.u.pacing.leadMedianUs = leadMedianUs;
+    event.u.pacing.leadSpreadUs = leadSpreadUs;
+    event.u.pacing.samples = samples;
+    event.u.pacing.framesDecoded = framesDecoded;
+    event.u.pacing.framesRendered = framesRendered;
+    event.u.pacing.sent = sent;
+    pushEvent(&event);
+}
+
 int LiSs01PollTimelineEvents(char* buffer, int bufferSize) {
     int written = 0;
 
@@ -212,6 +298,14 @@ int LiSs01PollTimelineEvents(char* buffer, int bufferSize) {
                          "{\"t_us\":%llu,\"type\":\"input_sent\",\"t_queued_us\":%llu,\"hash\":\"%08x\",\"magic\":\"%08x\",\"size\":%u}\n",
                          (unsigned long long)e->timeUs, (unsigned long long)e->u.input.queuedUs,
                          e->u.input.hash, e->u.input.magic, e->u.input.size);
+        }
+        else if (e->type == SS01_EVENT_DISPLAY_PACING) {
+            n = snprintf(line, sizeof(line),
+                         "{\"t_us\":%llu,\"type\":\"display_pacing\",\"seq\":%u,\"display_period_ns\":%u,\"tick_period_ns\":%u,\"lead_us\":%d,\"lead_spread_us\":%d,\"samples\":%u,\"decoded\":%u,\"rendered\":%u,\"sent\":%s}\n",
+                         (unsigned long long)e->timeUs, e->u.pacing.seq, e->u.pacing.displayPeriodNs,
+                         e->u.pacing.tickPeriodNs, (int)e->u.pacing.leadMedianUs, (int)e->u.pacing.leadSpreadUs,
+                         (unsigned)e->u.pacing.samples, (unsigned)e->u.pacing.framesDecoded,
+                         (unsigned)e->u.pacing.framesRendered, e->u.pacing.sent ? "true" : "false");
         }
         else {
             n = snprintf(line, sizeof(line),
